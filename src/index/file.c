@@ -24,8 +24,8 @@ static int walk(const char *dir, FileEntry *array[], size_t *file_count, size_t 
     struct dirent *entry;
     int rc = 0;
     while ((entry = readdir(directory))) {
-        // skip current and parent directory
-        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        // skip current, parent, and hidden entries
+        if (entry->d_name[0] == '.') continue;
 
         // declare heap for path
         size_t needed_size = strlen(dir) + 1 + strlen(entry->d_name) + 1;
@@ -41,26 +41,35 @@ static int walk(const char *dir, FileEntry *array[], size_t *file_count, size_t 
             // is directory
             rc = walk(path, array, file_count, capacity);
             if (rc == -1) rc = 0; // skip if **child** directory walk fail
-            if (rc) break;
+            if (rc) { free(path); break; }
         } else if (S_ISREG(st.st_mode)) {
-            // is file
+            char *full_path = fullpath(path);
+            if (!full_path) { free(path); continue; }
+
             uint64_t hash;
-            if (fnv1a_file(path, &hash)) { free(path); continue; } // skip if hash calculation failed
+            if (fnv1a_file(full_path, &hash)) {
+                free(full_path);
+                free(path);
+                continue;
+            }
 
             if (*file_count == *capacity) {
                 size_t new_cap = *capacity ? *capacity * 2 : 64;
                 FileEntry *tmp = realloc(*array, new_cap * sizeof(FileEntry));
-                if (!tmp) { free(path); rc = -3; break; }
+                if (!tmp) {
+                    free(full_path);
+                    free(path);
+                    rc = -3;
+                    break;
+                }
+
                 *array = tmp;
                 *capacity = new_cap;
             }
 
-            char *full_path = fullpath(path);
-            if (full_path) {
-                (*array)[*file_count].path = full_path;
-                (*array)[*file_count].hash = hash;
-                (*file_count)++;
-            }
+            (*array)[*file_count].path = full_path;
+            (*array)[*file_count].hash = hash;
+            (*file_count)++;
         }
 
         free(path);
@@ -71,6 +80,8 @@ static int walk(const char *dir, FileEntry *array[], size_t *file_count, size_t 
 }
 
 int scan_dir(const char *root, FileEntry *array[], size_t *file_count) {
+    if (!root || !array || !file_count) return -1;
+
     *array = NULL;
     *file_count = 0;
     size_t capacity = 0;
@@ -87,6 +98,7 @@ int scan_dir(const char *root, FileEntry *array[], size_t *file_count) {
 }
 
 void free_entries(FileEntry array[], size_t file_count) {
+    if (!array) return;
     for (size_t i = 0; i < file_count; i++) free(array[i].path);
     free(array);
 }
