@@ -16,60 +16,70 @@ static Term *find_term(const Index *index, const char *word)
     return NULL;
 }
 
-int index_add_term(Index *index, const char *word, uint64_t doc_id)
+int index_add_posting(Index *index, const char *word, uint64_t doc_id, size_t count)
 {
     Term *term;
     Posting *p;
 
-    if (index == NULL || word == NULL || word[0] == '\0') {
+    if (index == NULL || word == NULL || word[0] == '\0' || count == 0) {
         return -1;
     }
 
+    // Check for an existing pair.
     term = find_term(index, word);
-
     if (term != NULL) {
         p = term->head;
 
         while (p != NULL) {
             if (p->doc_id == doc_id) {
-                p->count++;
+                p->count += count;
                 return 0;
             }
             p = p->next;
         }
     }
 
+    // New posting.
     p = malloc(sizeof *p);
     if (p == NULL) {
-        return -1;
+        return -2;
     }
 
+    // New term.
     if (term == NULL) {
         term = malloc(sizeof *term);
         if (term == NULL) {
             free(p);
-            return -1;
+            return -2;
         }
 
         term->word = malloc(strlen(word) + 1);
         if (term->word == NULL) {
             free(term);
             free(p);
-            return -1;
+            return -2;
         }
 
         strcpy(term->word, word);
         term->head = NULL;
         term->next = index->head;
         index->head = term;
+        index->word_count++;
     }
 
+    // Insert at the head.
     p->doc_id = doc_id;
-    p->count = 1;
+    p->count = count;
     p->next = term->head;
     term->head = p;
+    index->posting_count++;
 
     return 0;
+}
+
+int index_add_term(Index *index, const char *word, uint64_t doc_id)
+{
+    return index_add_posting(index, word, doc_id, 1);
 }
 
 int index_lookup(const Index *index, const char *word, Posting **out)
@@ -100,6 +110,7 @@ void free_index(Index *index)
         return;
     }
 
+    // Free postings, then the term.
     while (index->head != NULL) {
         Term *term = index->head;
         index->head = term->next;
