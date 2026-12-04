@@ -22,15 +22,23 @@ typedef struct Index {
     size_t posting_count;
 } Index;
 
+// Add `count` occurrences of a normalized word for `doc_id`.
+//
+// Errors:
+//   -1 => invalid input
+//   -2 => allocation failed
+//
+int index_add_posting(Index *index, const char *word, uint64_t doc_id, size_t count);
+
 // Add one word occurrence to the index.
 //
 // word: normalized word, copied when first added.
 // doc_id: FileEntry.hash.
 //
-// Returns:
-//    0: success
-//   -1: invalid input
-//   -2: allocation failed
+// Errors:
+//   -1 => invalid input
+//   -2 => allocation failed
+//
 int index_add_term(Index *index, const char *word, uint64_t doc_id);
 
 // Find the documents containing a normalized word.
