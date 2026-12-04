@@ -1,51 +1,36 @@
-#include "./index/file.h"
+#include "engine.h"
+#include "index/persist.h"
+#include "ui.h"
 #include <stdio.h>
 #include <string.h>
-#include <sys/stat.h>
 
 int main(int argc, char *argv[]) {
-    // check arguments
-    if (argc == 2 && strcmp(argv[1], "--help") == 0) goto exit_print_usage;
-    if (argc > 2) goto exit_error_arguments_invalid;
-
-    // check if the given path is a directory
-    char *path = (argc == 2) ? argv[1] : ".";
-    struct stat st;
-    if (stat(path, &st) == -1) goto exit_error_path_access_failed;
-    if (!S_ISDIR(st.st_mode)) goto exit_error_path_not_directory;
-
-    size_t file_count;
-    FileEntry *array;
-    int error = scan_dir(path, &array, &file_count);
-    if (error) goto exit_error_scan_dir_failed; // no need to free here
-
-    for (size_t i = 0; i < file_count; i++)
-        printf("%016llx  %s\n", (unsigned long long) array[i].hash, array[i].path);
-
-    free_entries(array, file_count);
-    printf("total: %zu\n", file_count);
-
-    return 0;
-
-    // === abnormal exits ===
-    // Don't forget to free if malloc-ed.
-    exit_print_usage:
-        printf("Usage: %s [path]\nIf no path is given, the current working directory will be used.\n", argv[0]);
+    if (argc == 2 && (!strcmp(argv[1], "-h") || !strcmp(argv[1], "--help"))) {
+        printf("Usage: %s [collection_folder]\n", argv[0]);
         return 0;
-
-    exit_error_arguments_invalid:
-        fprintf(stderr, "Usage: %s [path]\nPlease check your input.\n", argv[0]);
+    }
+    if (argc > 2) {
+        fprintf(stderr, "Usage: %s [collection_folder]\n", argv[0]);
         return 1;
+    }
 
-    exit_error_path_access_failed:
-        fprintf(stderr, "Failed to access \"%s\". The path may be invalid, or the program may not have permission to access it.\n", path);
-        return 1;
+    Engine engine;
+    engine_init(&engine);
 
-    exit_error_path_not_directory:
-        fprintf(stderr, "\"%s\" is not a directory.\n", path);
-        return 1;
+    const char *path = (argc == 2) ? argv[1] : ".";
+    int err = engine_load_collection(&engine, path);
+    if (err == 0) {
+        printf("Loaded %zu .txt document(s) from %s.\n", engine.file_count, engine.root);
+        if (engine.index_built) {
+            printf("Loaded cached index from %s (%zu terms, %zu postings).\n",
+                   DEFAULT_INDEX_FILE, engine.index.word_count, engine.index.posting_count);
+        }
+    } else {
+        printf(err == -2 ? "No .txt files in \"%s\"; use option 1.\n"
+                         : "Cannot open \"%s\"; use option 1.\n", path);
+    }
 
-    exit_error_scan_dir_failed:
-        fprintf(stderr, "Scan directory failed, error code %d.\n", error);
-        return 1;
+    ui_run(&engine);
+    engine_free(&engine);
+    return 0;
 }
