@@ -2,109 +2,74 @@
 #include <stdlib.h>
 #include <string.h>
 
-static Term *find_term(const Index *index, const char *word)
-{
-    Term *term = index->head;
-
-    while (term != NULL) {
-        if (strcmp(term->word, word) == 0) {
-            return term;
-        }
-        term = term->next;
+static Term *find_term(const Index *index, const char *word) {
+    for (Term *term = index->head; term; term = term->next) {
+        if (strcmp(term->word, word) == 0) return term;
     }
-
     return NULL;
 }
 
-int index_add_term(Index *index, const char *word, uint64_t doc_id)
-{
-    Term *term;
-    Posting *p;
+int index_add_posting(Index *index, const char *word, uint64_t doc_id, size_t count) {
+    if (!index || !word || word[0] == '\0' || count == 0) return -1;
 
-    if (index == NULL || word == NULL || word[0] == '\0') {
-        return -1;
-    }
-
-    term = find_term(index, word);
-
-    if (term != NULL) {
-        p = term->head;
-
-        while (p != NULL) {
+    Term *term = find_term(index, word);
+    if (term) {
+        for (Posting *p = term->head; p; p = p->next) {
             if (p->doc_id == doc_id) {
-                p->count++;
+                p->count += count;
                 return 0;
             }
-            p = p->next;
         }
     }
 
-    p = malloc(sizeof *p);
-    if (p == NULL) {
-        return -1;
-    }
+    Posting *p = malloc(sizeof *p);
+    if (!p) return -2;
 
-    if (term == NULL) {
+    if (!term) {
         term = malloc(sizeof *term);
-        if (term == NULL) {
-            free(p);
-            return -1;
-        }
+        if (!term) { free(p); return -2; }
 
         term->word = malloc(strlen(word) + 1);
-        if (term->word == NULL) {
-            free(term);
-            free(p);
-            return -1;
-        }
+        if (!term->word) { free(term); free(p); return -2; }
 
         strcpy(term->word, word);
         term->head = NULL;
         term->next = index->head;
         index->head = term;
+        index->word_count++;
     }
 
     p->doc_id = doc_id;
-    p->count = 1;
+    p->count = count;
     p->next = term->head;
     term->head = p;
+    index->posting_count++;
 
     return 0;
 }
 
-int index_lookup(const Index *index, const char *word, Posting **out)
-{
-    Term *term;
+int index_add_term(Index *index, const char *word, uint64_t doc_id) {
+    return index_add_posting(index, word, doc_id, 1);
+}
 
-    if (out == NULL) {
-        return -1;
-    }
-
+int index_lookup(const Index *index, const char *word, Posting **out) {
+    if (!out) return -1;
     *out = NULL;
+    if (!index || !word || word[0] == '\0') return -1;
 
-    if (index == NULL || word == NULL || word[0] == '\0') {
-        return -1;
-    }
-
-    term = find_term(index, word);
-    if (term != NULL) {
-        *out = term->head;
-    }
-
+    Term *term = find_term(index, word);
+    if (term) *out = term->head;
     return 0;
 }
 
-void free_index(Index *index)
-{
-    if (index == NULL) {
-        return;
-    }
+void free_index(Index *index) {
+    if (!index) return;
 
-    while (index->head != NULL) {
+    while (index->head) {
         Term *term = index->head;
         index->head = term->next;
 
-        while (term->head != NULL) {
+        while (term->head) {
             Posting *p = term->head;
             term->head = p->next;
             free(p);
