@@ -1,60 +1,97 @@
 #include "sort.h"
-#include <stdio.h>
 #include <stdlib.h>
-#include <limits.h>
+#include <string.h>
 
-static int sort_by_score(RankingEntry results[], int count)
+static int compare_entry(const void *a, const void *b)
 {
-    int i, j;
-    RankingEntry tmp;
+    const RankingEntry *x = a;
+    const RankingEntry *y = b;
 
-    // Check parameters
-    if (count < 0)
+    // Higher score comes first.
+    if (x->score != y->score)
     {
-        return -1; // Count cannot be a negative number
+        return x->score < y->score ? 1 : -1;
     }
 
-    if (count == 0)
+    // Break ties by smaller document ID.
+    if (x->doc_id != y->doc_id)
     {
-        return 0; // There are no results to sort
+        return x->doc_id < y->doc_id ? -1 : 1;
     }
 
-    if (results == NULL)
-    {
-        return -1; // The result array cannot be NULL
-    }
+    return 0;
+}
 
-    // Swap if the next score is larger.
-    for (i = 0; i < count - 1; i++)
+static int is_duplicate(char *const words[], size_t pos)
+{
+    size_t i;
+
+    for (i = 0; i < pos; i++)
     {
-        for (j = 0; j < count - 1 - i; j++)
+        if (strcmp(words[i], words[pos]) == 0)
         {
-            if (results[j].score < results[j + 1].score)
-            {
-                // Swap the whole entry: document ID and score
-                tmp = results[j];
-                results[j] = results[j + 1];
-                results[j + 1] = tmp;
-            }
+            return 1;
         }
     }
 
     return 0;
 }
 
+static int accumulate(
+    RankingEntry *array[],
+    size_t *count,
+    size_t *cap,
+    uint64_t doc_id,
+    size_t score)
+{
+    size_t i;
+    size_t new_cap;
+    RankingEntry *tmp;
 
-int search(
+    // Add to existing document score if already collected.
+    for (i = 0; i < *count; i++)
+    {
+        if ((*array)[i].doc_id == doc_id)
+        {
+            (*array)[i].score += score;
+            return 0;
+        }
+    }
+
+    // Grow result array when full.
+    if (*count == *cap)
+    {
+        new_cap = (*cap != 0) ? (*cap * 2) : 32;
+        tmp = realloc(*array, new_cap * sizeof(RankingEntry));
+
+        if (tmp == NULL)
+            return -2;
+
+        *array = tmp;
+        *cap = new_cap;
+    }
+
+    (*array)[*count].doc_id = doc_id;
+    (*array)[*count].score = score;
+    (*count)++;
+
+    return 0;
+}
+
+int search_terms(
     const Index *index,
-    const char *word,
+    char *const words[],
+    size_t word_count,
     RankingEntry *results[],
     size_t *result_count)
 {
-    Posting *head = NULL;
+    RankingEntry *array = NULL;
+    Posting *head;
     Posting *p;
-    RankingEntry *array;
+    size_t count = 0;
+    size_t cap = 0;
+    size_t i;
     int error;
-    int count = 0;
-    int i = 0;
 
     // Check parameters.
     if (result_count == NULL || results == NULL)
@@ -63,66 +100,79 @@ int search(
     *results = NULL;
     *result_count = 0;
 
-    if (index == NULL || word == NULL)
+    if (index == NULL || (word_count > 0 && words == NULL))
         return -1;
 
-    // Look up one normalized word.
-    error = index_lookup(index, word, &head);
+    if (word_count == 0)
+        return 0; // No query terms
 
-    if (error != 0)
-        return error;
-
-    // Copy each matching document and its score
-    p = head;
-    while (p != NULL)
+    for (i = 0; i < word_count; i++)
     {
-        if (count == INT_MAX)
-            return -2; // Not enough space for all matches
+        // Skip empty or duplicate query terms.
+        if (words[i] == NULL || words[i][0] == '\0' || is_duplicate(words, i))
+        {
+            continue;
+        }
 
-        count++;
-        p = p->next;
-    }
+        // Look up one normalized word.
+        head = NULL;
+        error = index_lookup(index, words[i], &head);
 
-     if (count == 0)
-        return 0; // No matches
+        if (error != 0)
+        {
+            free(array);
+            return error;
+        }
 
+        // Copy matching document IDs and accumulate word counts as scores.
+        p = head;
+        while (p != NULL)
+        {
+            error = accumulate(&array, &count, &cap, p->doc_id, p->count);
 
-    // Check the allocation size.
-    if ((size_t)count > SIZE_MAX / sizeof(RankingEntry))
-        return -2;
+            if (error != 0)
+            {
+                free(array);
+                return error;
+            }
 
-    // Allocate space for all results.
-    array = malloc((size_t)count * sizeof(RankingEntry));
-
-    if (array == NULL)
-        return -2;
-
-
-    // Copy document IDs and use word counts as scores
-    p = head;
-    while (p != NULL)
-    {
-        array[i].doc_id = p->doc_id;
-        array[i].score = p->count;
-
-        i++;
-        p = p->next;
+            p = p->next;
+        }
     }
 
     // Sort by descending score.
-    error = sort_by_score(array, count);
-
-    if (error != 0)
+    if (count > 1)
     {
-        free(array);
-        return error;
+        qsort(array, count, sizeof(RankingEntry), compare_entry);
     }
 
-    // Return the allocated array and its length
+    // Return the allocated array and its length.
     *results = array;
     *result_count = count;
 
     return 0;
+}
+
+int search(
+    const Index *index,
+    const char *word,
+    RankingEntry *results[],
+    size_t *result_count)
+{
+    char *words[1];
+
+    // Check parameters.
+    if (result_count == NULL || results == NULL)
+        return -1;
+
+    *results = NULL;
+    *result_count = 0;
+
+    if (index == NULL || word == NULL || word[0] == '\0')
+        return -1;
+
+    words[0] = (char *)word;
+    return search_terms(index, words, 1, results, result_count);
 }
 
 // Search ends here
